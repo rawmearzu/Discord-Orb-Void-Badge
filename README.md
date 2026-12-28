@@ -1,7 +1,9 @@
 <div align="center">
 
 # Discord Orb Void
-<img src="rawmearzu.png" alt="Preview" width="500"></p>
+</div>
+
+   <p align="center"><img src="rawmearzu.png" alt="Preview" width="500"></p>
 
 ---
 
