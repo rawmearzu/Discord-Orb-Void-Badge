@@ -2,7 +2,9 @@
 
 # Discord Orb Void
 <img src="rawmearzu.png" alt="Preview" width="500">
+
 ---
+
 A single-file userscript that adds an **Orb Void** button to Discord in the browser. The panel shows The Void badge levels, your progress and Orb balance, and lets you throw Orbs.
 
 > [!WARNING]
