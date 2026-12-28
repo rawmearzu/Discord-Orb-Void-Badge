@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Discord Orb Void
-// @version      1.0.0
+// @version      1.1.0
 // @author       rawmearzu
 // @license      MIT
 // @description  Panel for The Void badge: levels, progress, balance and throwing Orbs.
@@ -15,10 +15,19 @@
 // @noframes
 // ==/UserScript==
 
+// Works as a userscript, or pasted into DevTools (browser, Stable, PTB, Canary).
 (() => {
     "use strict";
     const SINK_ID = "1586948886608478208";
     const ID = "orb-void";
+    // Userscript managers define GM_info; a plain console does not.
+    const IN_CONSOLE = typeof GM_info === "undefined";
+
+    if (!/^((ptb|canary)\.)?discord\.com$/.test(location.hostname)) {
+        console.error("Orb Void: run this on discord.com, ptb.discord.com or canary.discord.com.");
+        return;
+    }
+
     // Fallback names and costs; Discord's badge data replaces them when it loads.
     const LEVELS = "Eclipse:1,Meteorite:500,Comet:1000,Cosmic Glow:5000,Protostar:10000,Supergiant:30000,Nebula:100000,Magnetar:200000,Supernova:300000,Quasar:500000"
         .split(",").map(s => ({ name: s.split(":")[0], need: Number(s.split(":")[1]) }));
@@ -54,10 +63,13 @@
     const errorText = e => e?.body?.message || e?.message || e?.status || "unknown error";
 
     function findClient() {
+        const chunks = window.webpackChunkdiscord_app;
+        if (!chunks) throw new Error("Discord has not finished loading. Wait, then press Refresh.");
         const runtimes = [];
-        window.webpackChunkdiscord_app.push([[Symbol()], {}, r => runtimes.push(r)]);
+        chunks.push([[Symbol()], {}, r => runtimes.push(r)]);
+        chunks.pop();
         const isClient = o => ["get", "post", "put", "del"].every(k => typeof o?.[k] === "function") && !o.call;
-        for (const mod of runtimes.flatMap(r => Object.values(r.c))) {
+        for (const mod of runtimes.flatMap(r => Object.values(r?.c || {}))) {
             try {
                 if (mod.exports === window) continue;
                 const found = [mod.exports, ...Object.values(mod.exports || {})].find(isClient);
@@ -69,7 +81,7 @@
 
     function open() {
         document.getElementById(ID)?.remove();
-        let client, balance = null, thrown = null, chosen = -1, armed = false, busy = false, message = "";
+        let client, balance = null, thrown = null, chosen = -1, armed = false, busy = false, message = "", loadError = "";
 
         const hero = el("div");
         const title = el("h2");
@@ -93,7 +105,7 @@
             hero.replaceChildren(icon(current?.icon, "?"));
             title.textContent = current ? `The Void: ${current.name}` : "The Void";
             bar.value = thrown === null ? 0 : next ? (thrown - from) / (next.need - from) : 1;
-            subtitle.textContent = thrown === null ? "Progress unknown" : next ? `${fmt(next.need - thrown)} Orbs to ${next.name}` : "Top level reached";
+            subtitle.textContent = loadError ? loadError : thrown === null ? "Loading..." : next ? `${fmt(next.need - thrown)} Orbs to ${next.name}` : "Top level reached";
             stats.textContent = `Balance: ${balance === null ? "?" : fmt(balance)} Orbs. Thrown: ${thrown === null ? "?" : fmt(thrown)} Orbs.`;
 
             levels.replaceChildren(...LEVELS.map((level, i) => {
@@ -119,26 +131,33 @@
 
         async function load() {
             armed = false;
-            try {
-                client ??= findClient();
-                const [wallet, badge] = await Promise.all([
-                    client.get({ url: "/users/@me/virtual-currency/balance" }),
-                    client.get({ url: "/users/@me/badges/23" })
-                ]);
-                balance = wallet.body?.balance ?? null;
-                thrown = badge.body.stats?.find(s => s.unit === "burnt_orbs")?.value
-                    ?? badge.body.progress?.find(p => p.unit === "burnt_orbs")?.current ?? null;
-                badge.body.tiers?.forEach((tier, i) => {
-                    if (LEVELS[i]) Object.assign(LEVELS[i], {
-                        name: tier.name || LEVELS[i].name,
-                        need: tier.requirements?.[0]?.threshold ?? tier.threshold ?? LEVELS[i].need,
-                        icon: iconUrl(tier.simple_icon_url || tier.complex_icon_static_url || tier.icon)
-                    });
-                });
-            } catch (e) {
-                message = `Couldn't load: ${errorText(e)}`;
-            }
+            loadError = "";
             render();
+            const get = async (url, use) => {
+                try {
+                    client ??= findClient();
+                    use((await client.get({ url })).body);
+                } catch (e) {
+                    console.error("Orb Void:", url, e);
+                    loadError += `${url.split("/@me/")[1]} failed (${e?.status || ""} ${errorText(e)}). `;
+                }
+                render();
+            };
+            await Promise.all([
+                get("/users/@me/virtual-currency/balance", body => { balance = body?.balance ?? null; }),
+                get("/users/@me/badges/23", badge => {
+                    thrown = badge.stats?.find(s => s.unit === "burnt_orbs")?.value
+                        ?? badge.progress?.find(p => p.unit === "burnt_orbs")?.current ?? null;
+                    if (thrown === null) loadError += "Discord returned no thrown total. ";
+                    badge.tiers?.forEach((tier, i) => {
+                        if (LEVELS[i]) Object.assign(LEVELS[i], {
+                            name: tier.name || LEVELS[i].name,
+                            need: tier.requirements?.[0]?.threshold ?? tier.threshold ?? LEVELS[i].need,
+                            icon: iconUrl(tier.simple_icon_url || tier.complex_icon_static_url || tier.icon)
+                        });
+                    });
+                })
+            ]);
         }
 
         input.oninput = () => { chosen = -1; armed = false; message = ""; render(); };
@@ -176,9 +195,14 @@
         load();
     }
 
+    // Re-running replaces the old button and panel instead of stacking them.
+    document.getElementById(ID)?.remove();
     document.getElementById(`${ID}-launcher`)?.remove();
     document.body.append(el("button", {
         id: `${ID}-launcher`, textContent: "Orb Void", onclick: open,
         style: "position:fixed;right:16px;bottom:80px;z-index:99999;padding:8px 12px;border:0;border-radius:8px;background:#5865f2;color:#fff;cursor:pointer"
     }));
+
+    // Someone pasting into the console wants the panel now.
+    if (IN_CONSOLE) open();
 })();
